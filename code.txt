@@ -1,0 +1,1447 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>每日訓練計畫</title>
+    <!-- 載入 Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* 保持與 React 版本一致的 Inter 字體 */
+        body { font-family: 'Inter', sans-serif; background-color: #f3f4f6; }
+        /* 調整網格以在行動裝置上保持方正 */
+        .calendar-grid {
+            display: grid;
+            grid-template-columns: repeat(7, minmax(0, 1fr));
+        }
+        .day-cell {
+            padding-bottom: 100%; /* 創建方正的單元格 */
+            position: relative;
+        }
+        .day-content {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 4px;
+        }
+        /* 隱藏數字輸入欄位的上下箭頭 */
+        input[type='number']::-webkit-inner-spin-button, 
+        input[type='number']::-webkit-outer-spin-button { 
+            -webkit-appearance: none; 
+            margin: 0; 
+        }
+        /* 調整多個點的間距 */
+        .dot-container {
+            position: absolute;
+            bottom: 0; /* 讓點貼近底部邊緣 */
+            left: 0;
+            right: 0;
+            display: flex;
+            justify-content: center;
+            padding: 2px; /* 增加一點內邊距 */
+            height: 10px; /* 給點留出足夠的空間 */
+        }
+        .dot {
+            width: 6px; 
+            height: 6px; 
+            border-radius: 9999px;
+            border: 1px solid white; /* 邊框確保多個點時仍可區分 */
+            margin: 0 1px; /* 微調點之間的間距 */
+        }
+    </style>
+</head>
+<body>
+    <!-- 主要應用程式容器 -->
+    <div id="app" class="min-h-screen p-4 sm:p-8">
+        <!-- 內容將由 JavaScript 渲染 -->
+    </div>
+
+    <script>
+        // --- 訓練計畫動作設定 ---
+        const cardioOptions = [
+            { key: '跑步機', name: '跑步機', required: ['時間', '坡度', '速度'] },
+            { key: '拳擊有氧', name: '拳擊有氧', required: ['時間'] },
+            { key: '舞蹈', name: '舞蹈', required: ['時間'] },
+        ];
+        
+        const strengthOptions = {
+            '臀腿/核心': [
+                { key: '深蹲', name: '深蹲', target: '臀腿' },
+                { key: '硬舉', name: '硬舉', target: '臀腿' },
+                { key: '羅馬尼亞硬舉', name: '羅馬尼亞硬舉', target: '臀腿' },
+                { key: '臀推', name: '臀推', target: '臀腿' },
+                { key: '腿推機', name: '腿推機', target: '臀腿' },
+                { key: '弓箭步', name: '弓箭步', target: '臀腿' },
+                { key: '保加利亞分腿蹲', name: '保加利亞分腿蹲', target: '臀腿' },
+                { key: '臀外展', name: '臀外展', target: '臀腿' },
+            ],
+            '上肢日': [
+                { key: '臥推', name: '臥推', target: '胸' },
+                { key: '胸推', name: '胸推', target: '胸' }, 
+                { key: '啞鈴飛鳥', name: '啞鈴飛鳥', target: '胸' },
+                { key: '引體向上', name: '引體向上', target: '背' },
+                { key: '滑輪下拉', name: '滑輪下拉', target: '背' }, 
+                { key: '坐姿划船', name: '坐姿划船', target: '背' },
+                { key: '肩推', name: '肩推', target: '肩' }, 
+                { key: '側平舉', name: '側平舉', target: '肩' },
+                { key: '二頭彎舉', name: '二頭彎舉', target: '手臂' },
+                { key: '繩索三頭肌下壓', name: '繩索三頭肌下壓', target: '手臂' },
+            ]
+        };
+
+        // --- 訓練計畫資料 (簡化為類型定義) ---
+        const planTypes = {
+            '有氧': { name: '有氧訓練' },
+            '休息日': { name: '完全休息/伸展日' },
+            '臀腿/核心': { name: '臀腿與核心訓練' },
+            '上肢日': { name: '胸背肩訓練' },
+        };
+        
+        // 訓練重點顏色 (作為圓點和按鈕背景色，用於區分訓練類別，非選中狀態)
+        const planColors = {
+            '有氧': '#c44d52', // 紅色系
+            '臀腿/核心': '#578fad', // 藍色系
+            '上肢日': '#cfa763', // 黃色系
+            '休息日': '#6b7280', // 灰色作為預設/休息日顏色
+        };
+        
+        // 主強調色 (用於底部導航選中項目和日曆選中圓圈的背景)
+        const accentColor = '#4a4a4a'; // 深灰色 (Darker gray for primary accent/selected state)
+        // 輔助強調色 (用於日曆選中日期的單元格背景或邊框)
+        const lightAccentColor = '#d9d9d6'; // 淺灰色 (Lighter gray)
+
+        
+        // --- 應用程式狀態 ---
+        const planOptions = ['有氧', '臀腿', '上肢', '休息日']; 
+        
+        const defaultStrengthKey = strengthOptions['臀腿/核心'][0].key;
+
+        // 本地儲存金鑰
+        const STORAGE_KEY = 'daily_training_logs'; 
+        const METRICS_STORAGE_KEY = 'body_metrics_logs'; // 身體數值儲存金鑰
+
+        // 初始化 dailyLogs (添加多類型訓練紀錄作為示例)
+        let dailyLogs = {
+            // 2025-12-04: 有氧 + 臀腿/核心
+            '2025-12-04': [
+                { id: 'c-1', name: '跑步機', description: '時間: 30 分鐘', type: 'Cardio', parentPlanKey: '有氧', date: '2025-12-04' },
+                { id: 's-1', name: '深蹲', description: '60 KG x 12 次 x 3 組', type: 'Strength', parentPlanKey: '臀腿/核心', date: '2025-12-04' },
+            ],
+            // 2025-12-10: 上肢日
+            '2025-12-10': [
+                { id: 's-2', name: '臥推', description: '20 KG x 10 次 x 3 組', type: 'Strength', parentPlanKey: '上肢日', date: '2025-12-10' },
+            ],
+            // 2025-12-15: 有氧 + 上肢日
+            '2025-12-15': [
+                { id: 'c-2', name: '舞蹈', description: '時間: 60 分鐘', type: 'Cardio', parentPlanKey: '有氧', date: '2025-12-15' },
+                { id: 's-3', name: '引體向上', description: '體重 x 5 次 x 4 組', type: 'Strength', parentPlanKey: '上肢日', date: '2025-12-15' },
+            ],
+            // 2025-12-22: 臀腿/核心
+            '2025-12-22': [
+                { id: 's-4', name: '硬舉', description: '100 KG x 5 次 x 5 組', type: 'Strength', parentPlanKey: '臀腿/核心', date: '2025-12-22' },
+            ],
+        };
+
+        let currentPlanKey = '臀腿/核心'; // 用於控制當前**輸入表單**的類型
+        let actions = []; // LOGS for the currently selected date (YYYY-MM-DD)，**與 currentPlanKey 分離**
+        let bodyMetrics = []; // 身體數值歷史紀錄
+
+        let statusMessage = '';
+        let isEditMode = false;
+        
+        // 有氧模式狀態
+        let selectedCardioType = cardioOptions[0].key; 
+        
+        // 力量訓練模式狀態
+        let selectedStrengthType = defaultStrengthKey; 
+        let weightUnit = 'kg'; // 'kg' or 'lb'
+        let isWeightPerSide = false; 
+
+        // 日期狀態
+        const today = new Date(2025, 11, 4); // 模擬今天日期為 2025-12-04
+        let currentDate = today; 
+        let selectedDate = formatDate(currentDate); 
+        let calendarViewDate = new Date(currentDate.getFullYear(), currentDate.getMonth(), 1); 
+        
+        // 頁面導航狀態: '紀錄', '總結', '歷史紀錄', '身體數值'
+        let currentPage = '紀錄'; 
+
+        // 底部導航項目 (已更新)
+        const navItems = [
+            { key: '紀錄', name: '訓練紀錄', icon: 'FileText' },
+            { key: '總結', name: '運動總結', icon: 'Activity' },
+            { key: '歷史紀錄', name: '歷史紀錄', icon: 'LineChart' }, // 原 '排程計畫'
+            { key: '身體數值', name: '身體數值', icon: 'Scale' } // 原 '系統設定'
+        ];
+
+
+        // --- 輔助函式：日期處理與資料提取 ---
+        function formatDate(date) {
+            const y = date.getFullYear();
+            const m = String(date.getMonth() + 1).padStart(2, '0');
+            const d = String(date.getDate()).padStart(2, '0');
+            return `${y}-${m}-${d}`;
+        }
+
+        function getDayName(dateString) {
+            const date = new Date(dateString);
+            const dayNames = ['日', '一', '二', '三', '四', '五', '六'];
+            return dayNames[date.getDay()];
+        }
+        
+        /**
+         * 獲取某一天所有不重複的訓練重點類型（排除休息日）。
+         * @param {string} dateString - 格式為 YYYY-MM-DD 的日期字串。
+         * @returns {string[]} 不重複的訓練重點 Key 陣列，例如 ['有氧', '臀腿/核心', '上肢日']
+         */
+        function getUniquePlanKeysForDate(dateString) {
+            const logs = dailyLogs[dateString];
+            if (!logs || logs.length === 0) {
+                return [];
+            }
+            // 提取 parentPlanKey 從所有動作，並取得唯一值
+            const uniqueKeys = new Set(logs.map(log => log.parentPlanKey));
+            // 過濾掉 '休息日'
+            return Array.from(uniqueKeys).filter(key => key !== '休息日'); 
+        }
+
+        // --- DOM 元素引用 ---
+        const app = document.getElementById('app');
+
+        // --- 圖標 SVG (模擬 Lucide-react) ---
+        const getIcon = (name, size = 18, className = '') => {
+            const icons = {
+                Plus: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus ${className}"><path d="M5 12h14"/><path d="M12 5v14"/></svg>`,
+                Edit: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-edit ${className}"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>`,
+                CheckCircle: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check-circle ${className}"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/></svg>`,
+                ChevronLeft: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-left ${className}"><path d="m15 18-6-6 6-6"/></svg>`,
+                ChevronRight: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-right ${className}"><path d="m9 18 6-6-6-6"/></svg>`,
+                Trash: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-trash-2 ${className}"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>`,
+                // 導航列圖標
+                FileText: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-file-text ${className}"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>`,
+                Activity: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-activity ${className}"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>`,
+                LineChart: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-line-chart ${className}"><path d="M3 3v18h18"/><path d="m18 10-6 6-4-4-2 2"/></svg>`, // New: 歷史紀錄
+                Scale: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-scale ${className}"><path d="m16 16 3-8-3-8h-2l-3 8-3-8h-2l-3 8 3 8h14z"/></svg>`, // New: 身體數值
+            };
+            return icons[name] || '';
+        };
+
+        // --- Local Storage Operations ---
+        function loadDailyLogs() {
+            try {
+                const json = localStorage.getItem(STORAGE_KEY);
+                // 載入完整的每日紀錄物件，如果沒有則返回初始化的 mock 資料
+                const loadedLogs = json ? JSON.parse(json) : dailyLogs; 
+                // 將載入的 logs 與初始 logs 合併，以確保範例資料存在
+                dailyLogs = { ...dailyLogs, ...loadedLogs };
+                return dailyLogs;
+            } catch (e) {
+                console.error("Error loading logs from localStorage:", e);
+                return dailyLogs;
+            }
+        }
+
+        function saveDailyLogs() {
+            try {
+                // 只儲存 dailyLogs
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(dailyLogs));
+            } catch (e) {
+                console.error("Error saving logs to localStorage:", e);
+                updateStatusMessage('警告：本地儲存訓練紀錄失敗！', 3000);
+            }
+        }
+        
+        function loadBodyMetrics() {
+            try {
+                const json = localStorage.getItem(METRICS_STORAGE_KEY);
+                // Data format: [{ timestamp: 123456789, date: '2025-12-01', weight: 65, ... }]
+                return json ? JSON.parse(json) : [];
+            } catch (e) {
+                console.error("Error loading body metrics:", e);
+                return [];
+            }
+        }
+
+        function saveBodyMetricsLog(newLog) {
+            // 如果傳入的是單個 Log，則添加到現有的 metrics 陣列，並排序 (最近的在前面)
+            if (newLog.timestamp) {
+                bodyMetrics = [newLog, ...bodyMetrics].sort((a, b) => b.timestamp - a.timestamp);
+            } else {
+                // 如果傳入的是已排序的 metrics 陣列，則直接使用
+                bodyMetrics = Array.isArray(newLog) ? newLog : bodyMetrics;
+            }
+            
+            try {
+                localStorage.setItem(METRICS_STORAGE_KEY, JSON.stringify(bodyMetrics));
+            } catch (e) {
+                console.error("Error saving body metrics:", e);
+                updateStatusMessage('警告：身體數值儲存失敗！', 3000);
+            }
+            render();
+        }
+
+
+        /** 根據 selectedDate 更新 actions 列表，並從 localStorage 重新載入 dailyLogs */
+        function updateActionsFromLogs() {
+            dailyLogs = loadDailyLogs();
+            // actions 陣列現在只包含當前選定日期的紀錄
+            actions = dailyLogs[selectedDate] || [];
+        }
+
+
+        // --- 核心邏輯 ---
+
+        /** 設置當前頁面並重新渲染 */
+        function navigateTo(pageKey) {
+            currentPage = pageKey;
+            render();
+        }
+
+        /** 更新狀態訊息並重新渲染 */
+        const updateStatusMessage = (message, duration = 3000) => {
+            statusMessage = message;
+            render();
+            if (message) {
+                setTimeout(() => {
+                    statusMessage = '';
+                    render();
+                }, duration);
+            }
+        };
+
+        /** 設定新的選定日期並重新渲染 */
+        function selectDate(dayString) {
+            selectedDate = dayString;
+            updateActionsFromLogs(); 
+            render();
+        }
+
+        /** 切換日曆顯示的月份 */
+        function changeMonth(delta) {
+            const newDate = new Date(calendarViewDate.getTime()); 
+            newDate.setMonth(newDate.getMonth() + delta);
+            calendarViewDate = newDate;
+            render();
+        }
+        
+        /** 設定新的訓練重點並更新動作列表 */
+        function setPlan(displayKey) {
+            let actualKey;
+            
+            if (displayKey === '臀腿') actualKey = '臀腿/核心';
+            else if (displayKey === '上肢') actualKey = '上肢日';
+            else actualKey = displayKey; 
+
+            if (planTypes[actualKey]) { // 使用 planTypes 檢查
+                currentPlanKey = actualKey;
+                
+                if (actualKey === '臀腿/核心' || actualKey === '上肢日') {
+                    const defaultExercise = strengthOptions[actualKey][0].key;
+                    selectedStrengthType = defaultExercise;
+                }
+                
+                render(); 
+            }
+        }
+        
+        // --- 有氧相關邏輯 (保持不變) ---
+        function updateCardioActionType(type) {
+            selectedCardioType = type;
+            render(); 
+        }
+
+        function logCardioSession() {
+            const type = selectedCardioType;
+            const currentOption = cardioOptions.find(opt => opt.key === type);
+            const requiredFields = currentOption?.required || [];
+            
+            let isValid = true;
+            let logDetails = [];
+            let inputValues = {};
+
+            requiredFields.forEach(field => {
+                const inputElement = document.getElementById(`cardio-input-${field}`);
+                const value = inputElement ? inputElement.value.trim() : '';
+                inputValues[field] = value;
+                
+                if (inputElement) { 
+                    inputElement.classList.remove('border-red-500', 'ring-1', 'ring-red-500'); 
+                }
+
+                if (value === '' || isNaN(parseFloat(value)) || parseFloat(value) <= 0) {
+                    isValid = false;
+                    if (inputElement) { inputElement.classList.add('border-red-500', 'ring-1', 'ring-red-500'); }
+                } else {
+                    let formattedValue = value;
+                    switch (field) {
+                        case '時間': formattedValue += ' 分鐘'; break;
+                        case '坡度': formattedValue += ' 級'; break;
+                        case '速度': formattedValue += ' km/h'; break;
+                    }
+                    logDetails.push(`${field}: ${formattedValue}`);
+                }
+            });
+
+            if (!isValid) {
+                updateStatusMessage('請填寫並確保所有欄位為有效的正數。', 3000);
+                return;
+            }
+
+            const newSession = {
+                id: `c-${Date.now()}`,
+                name: type,
+                description: logDetails.join(' | '),
+                type: 'Cardio',
+                parentPlanKey: currentPlanKey, 
+                date: selectedDate,
+            };
+
+            // 將紀錄儲存到 dailyLogs 並呼叫儲存
+            if (!dailyLogs[selectedDate]) {
+                dailyLogs[selectedDate] = [];
+            }
+            dailyLogs[selectedDate].push(newSession);
+            saveDailyLogs();
+            updateActionsFromLogs(); // 重新載入以更新 actions 陣列
+
+            requiredFields.forEach(field => {
+                const inputElement = document.getElementById(`cardio-input-${field}`);
+                if (inputElement) inputElement.value = '';
+            });
+
+            updateStatusMessage(`🎉 成功記錄 ${type}！`);
+        }
+        
+        // --- 力量訓練相關邏輯 (保持不變) ---
+        function updateStrengthActionType(type) {
+            selectedStrengthType = type;
+            render();
+        }
+        
+        function toggleWeightUnit() {
+            weightUnit = weightUnit === 'kg' ? 'lb' : 'kg';
+            render(); // 重新渲染以更新按鈕和輸入框
+            updateStatusMessage(`已切換重量單位為 ${weightUnit.toUpperCase()}。`, 1500);
+        }
+        
+        function toggleWeightPerSide() {
+            isWeightPerSide = !isWeightPerSide;
+            render();
+            updateStatusMessage(isWeightPerSide ? '已開啟單邊重量模式 KG/側' : '已關閉單邊重量模式 KG/總重', 1500);
+        }
+
+        function logStrengthSession() {
+            const type = selectedStrengthType;
+            let isValid = true;
+            let inputValues = {};
+
+            const fields = ['Weight', 'Reps', 'Sets'];
+
+            // 驗證邏輯...
+            fields.forEach(field => {
+                const inputElement = document.getElementById(`strength-input-${field}`);
+                const value = inputElement ? inputElement.value.trim() : '';
+                inputValues[field] = value;
+                
+                if (inputElement) { 
+                    inputElement.classList.remove('border-red-500', 'ring-1', 'ring-red-500'); 
+                }
+
+                const isInteger = field === 'Reps' || field === 'Sets';
+                const parsedValue = parseFloat(value);
+                const isPositive = parsedValue > 0;
+                
+                if (value === '' || isNaN(parsedValue) || !isPositive || (isInteger && !Number.isInteger(parsedValue))) {
+                    isValid = false;
+                    if (inputElement) { inputElement.classList.add('border-red-500', 'ring-1', 'ring-red-500'); }
+                }
+            });
+
+            if (!isValid) {
+                updateStatusMessage('請確保所有欄位都填寫了有效的正數。次數和組數需為整數。', 4000);
+                return;
+            }
+            
+            const unitSuffix = isWeightPerSide ? ` ${weightUnit.toUpperCase()}/邊` : ` ${weightUnit.toUpperCase()}`;
+            const description = `${inputValues.Weight}${unitSuffix} x ${inputValues.Reps} 次 x ${inputValues.Sets} 組`;
+
+            const newSession = {
+                id: `s-${Date.now()}`,
+                name: type,
+                description: description,
+                type: 'Strength',
+                details: { 
+                    weight: parseFloat(inputValues.Weight), 
+                    reps: parseInt(inputValues.Reps), 
+                    sets: parseInt(inputValues.Sets), 
+                    unit: weightUnit,
+                    isPerSide: isWeightPerSide, 
+                },
+                parentPlanKey: currentPlanKey, 
+                date: selectedDate,
+            };
+
+            // 將紀錄儲存到 dailyLogs 並呼叫儲存
+            if (!dailyLogs[selectedDate]) {
+                dailyLogs[selectedDate] = [];
+            }
+            dailyLogs[selectedDate].push(newSession);
+            saveDailyLogs();
+            updateActionsFromLogs(); // 重新載入以更新 actions 陣列
+            
+            fields.forEach(field => {
+                const inputElement = document.getElementById(`strength-input-${field}`);
+                if (inputElement) inputElement.value = '';
+            });
+            
+            updateStatusMessage(`💪 成功記錄動作：「${type}」！`);
+        }
+
+        // --- 身體數值相關邏輯 (保持不變) ---
+        function logBodyMetrics() {
+            const dateInput = document.getElementById('metric-date');
+            const weightInput = document.getElementById('metric-weight');
+            const bodyFatPctInput = document.getElementById('metric-bodyFatPct');
+            const bodyFatKgInput = document.getElementById('metric-bodyFatKg');
+            const muscleMassInput = document.getElementById('metric-muscleMass');
+            const bmrInput = document.getElementById('metric-bmr');
+
+            const date = dateInput.value;
+            const weight = parseFloat(weightInput.value);
+            const bodyFatPct = parseFloat(bodyFatPctInput.value);
+            const bodyFatKg = parseFloat(bodyFatKgInput.value);
+            const muscleMass = parseFloat(muscleMassInput.value);
+            const bmr = parseFloat(bmrInput.value);
+            
+            // Basic validation
+            if (!date || isNaN(weight) || isNaN(bodyFatPct) || isNaN(bodyFatKg) || isNaN(muscleMass) || isNaN(bmr) || weight <= 0) {
+                updateStatusMessage('請檢查所有欄位是否都填寫了有效數值 (體重使用 kg)。', 4000);
+                return;
+            }
+
+            const newLog = {
+                timestamp: Date.now(), // Unique ID for deletion
+                date: date,
+                weight: weight.toFixed(1),
+                bodyFatPct: bodyFatPct.toFixed(1),
+                bodyFatKg: bodyFatKg.toFixed(1),
+                muscleMass: muscleMass.toFixed(1),
+                bmr: Math.round(bmr),
+            };
+
+            saveBodyMetricsLog(newLog); // Saves and updates state
+            updateStatusMessage('✅ 身體數值已成功記錄！');
+            
+            // Clear inputs except date
+            weightInput.value = '';
+            bodyFatPctInput.value = '';
+            bodyFatKgInput.value = '';
+            muscleMassInput.value = '';
+            bmrInput.value = '';
+        }
+        
+        function deleteMetricLog(timestamp) {
+            // 由於 saveBodyMetricsLog 期望的是 Log 或 Array，我們傳入過濾後的 Array
+            const updatedMetrics = bodyMetrics.filter(log => log.timestamp !== timestamp);
+            saveBodyMetricsLog(updatedMetrics); // Save the filtered list
+            updateStatusMessage('❌ 身體數值紀錄已移除。', 2000);
+        }
+
+        // --- 通用功能 ---
+        function toggleEditMode() {
+            isEditMode = !isEditMode;
+            const message = isEditMode 
+                ? '已進入編輯模式，點擊動作卡片可移除。' 
+                : '已退出編輯模式。';
+            updateStatusMessage(message, 2000);
+        }
+
+        function removeAction(id, name) {
+            if (!isEditMode) return; 
+
+            const index = actions.findIndex(action => action.id === id);
+            if (index !== -1) {
+                // 從當前 actions 陣列中移除 (這是當前選定日期的紀錄)
+                actions.splice(index, 1);
+                
+                // 更新 dailyLogs 結構並儲存到 localStorage
+                dailyLogs[selectedDate] = actions;
+                saveDailyLogs(); 
+                
+                updateStatusMessage(`❌ 已從「訓練菜單」中移除動作：「${name}」。`, 2000);
+                render(); 
+            }
+        }
+
+        function handleComplete() {
+            console.log('計畫已完成！', { selectedDate, currentPlanKey, actions });
+            // 由於日曆點的顯示是基於 dailyLogs 中是否有動作，
+            // 點擊「完成」只需要確保所有動作都已記錄，並更新狀態訊息即可。
+            updateStatusMessage('✅ 今日計畫已成功完成紀錄！');
+        }
+
+
+        // --- 渲染函式：組件與佈局 ---
+
+        /** 渲染靜態日曆 (保持不變) */
+        const renderCalendar = () => {
+            const year = calendarViewDate.getFullYear();
+            const month = calendarViewDate.getMonth() + 1; 
+            const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
+            
+            const firstDayOfMonth = new Date(year, month - 1, 1);
+            const daysInMonth = new Date(year, month, 0).getDate(); 
+            const firstDayOfWeek = firstDayOfMonth.getDay(); 
+
+            let daysHtml = '';
+            
+            for (let i = 0; i < firstDayOfWeek; i++) {
+                daysHtml += `<div class="day-cell"></div>`;
+            }
+
+            for (let day = 1; day <= daysInMonth; day++) {
+                const dayString = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                
+                const isSelectedDay = dayString === selectedDate;
+                
+                // 獲取該日期的所有唯一訓練重點類型（排除休息日）
+                const uniquePlanKeys = getUniquePlanKeysForDate(dayString);
+
+                let cellClasses = 'day-cell border border-gray-100 cursor-pointer transition duration-100 relative bg-white'; 
+                let dayClasses = 'text-xs sm:text-sm font-semibold';
+                let dotsHtml = ''; 
+
+                if (isSelectedDay) {
+                    // 加強選中圓圈的陰影 (shadow-lg)
+                    cellClasses += ' hover:bg-gray-100 border-2 border-gray-400'; 
+                    // 深色文字 (text-gray-900)
+                    dayClasses = ' text-gray-900 rounded-full w-7 h-7 flex items-center justify-center font-bold shadow-lg';
+                    // 淺色背景 (lightAccentColor)
+                    dayClasses += ` style="background-color: ${lightAccentColor};"`; 
+                } else if (uniquePlanKeys.length > 0) { 
+                    // 該日期有紀錄
+                    cellClasses += ' hover:bg-gray-100';
+                    dayClasses += ' text-gray-800';
+
+                    // 創建多個點的容器
+                    dotsHtml = `<div class="dot-container">`;
+                    
+                    // 遍歷所有唯一的訓練類型，生成點
+                    uniquePlanKeys.forEach(key => {
+                        const color = planColors[key];
+                        // 每個點略小一點，並使用邊框確保可見性
+                        dotsHtml += `<div class="dot" style="background-color: ${color};"></div>`;
+                    });
+
+                    dotsHtml += `</div>`;
+                    
+                } else {
+                    cellClasses += ' hover:bg-gray-100';
+                    dayClasses += ' text-gray-800';
+                }
+
+                daysHtml += `
+                    <div onclick="selectDate('${dayString}')" class="${cellClasses} flex items-start justify-center">
+                        <div class="day-content">
+                            <span class="${dayClasses}">${day}</span>
+                            ${dotsHtml}
+                        </div>
+                    </div>
+                `;
+            }
+
+            return `
+                <!-- 縮小內外間距 -->
+                <section class="bg-gray-50 rounded-xl p-2 sm:p-4">
+                    <!-- 月曆標頭 -->
+                    <div class="flex items-center justify-between mb-4">
+                        <!-- Chevron Hover 顏色改為灰色 -->
+                        <button onclick="changeMonth(-1)" class="text-gray-500 hover:text-gray-700 p-1 rounded-full transition">
+                            ${getIcon('ChevronLeft', 24, '')}
+                        </button>
+                        <h2 class="text-xl font-bold text-gray-800">
+                            ${year} 年 ${month} 月
+                        </h2>
+                        <!-- Chevron Hover 顏色改為灰色 -->
+                        <button onclick="changeMonth(1)" class="text-gray-500 hover:text-gray-700 p-1 rounded-full transition">
+                            ${getIcon('ChevronRight', 24, '')}
+                        </button>
+                    </div>
+                    
+                    <!-- 星期幾標籤 -->
+                    <div class="calendar-grid text-center text-xs font-medium text-gray-500 mb-2">
+                        ${weekdays.map(day => `<div class="p-1">${day}</div>`).join('')}
+                    </div>
+
+                    <!-- 日期網格 -->
+                    <div class="calendar-grid">
+                        ${daysHtml}
+                    </div>
+                </section>
+            `;
+        };
+
+        /** 渲染單一動作卡片 (保持不變) */
+        const renderActionCard = (action) => {
+            // 所有淡色背景都改為 bg-gray-100
+            let colorClass = 'bg-gray-100'; 
+            let cursorClass = isEditMode ? 'cursor-pointer hover:bg-red-100' : 'cursor-default hover:shadow-md';
+            
+            // 1. 決定邊框顏色 (使用 planColors 中的 Hex 代碼)
+            // 優先使用 action 記錄的 planKey
+            const planKeyForColor = action.parentPlanKey || '休息日';
+            
+            const colorHex = planColors[planKeyForColor] || planColors['休息日'];
+            const borderColorStyle = `border-left: 4px solid ${colorHex};`; 
+
+
+            const onClickHandler = isEditMode ? `removeAction('${action.id}', '${action.name}')` : '';
+            const deleteIcon = isEditMode ? `<div class="p-1 text-red-600">${getIcon('Trash', 20)}</div>` : '';
+
+
+            return `
+                <div 
+                    onclick="${onClickHandler}"
+                    class="p-4 ${colorClass} rounded-lg shadow-sm mb-3 transition duration-300 flex justify-between items-center ${cursorClass}"
+                    style="${borderColorStyle}" 
+                >
+                    <div>
+                        <h3 class="text-base font-bold text-gray-800 mb-1">${action.name}</h3>
+                        <p class="text-gray-600 text-sm">${action.description}</p>
+                    </div>
+                    ${deleteIcon}
+                </div>
+            `;
+        }
+
+        /** 渲染有氧訓練的動態輸入表單 (保持不變) */
+        const renderCardioInputForm = () => {
+            const currentOption = cardioOptions.find(opt => opt.key === selectedCardioType);
+            const inputFields = currentOption?.required || [];
+            
+            // 獲取有氧訓練的顏色
+            const cardioColor = planColors['有氧'];
+
+            // 渲染下拉式選單
+            const dropdownHtml = `
+                <select 
+                    onchange="updateCardioActionType(this.value)"
+                    class="w-full p-3 mb-4 border border-gray-300 rounded-lg bg-white shadow-sm focus:ring-gray-400 focus:border-gray-400 text-base font-semibold cursor-pointer"
+                >
+                    ${cardioOptions.map(opt => `
+                        <option 
+                            value="${opt.key}" 
+                            ${opt.key === selectedCardioType ? 'selected' : ''}
+                        >
+                            ${opt.name}
+                        </option>
+                    `).join('')}
+                </select>
+            `;
+
+            // 渲染動態輸入框
+            const inputHtml = inputFields.map(field => {
+                let placeholder = '';
+                let unit = '';
+                let inputType = 'number'; 
+
+                switch (field) {
+                    case '時間':
+                        placeholder = '例如: 30';
+                        unit = '分鐘';
+                        break;
+                    case '坡度':
+                        placeholder = '例如: 5.0';
+                        unit = '級';
+                        break;
+                    case '速度':
+                        placeholder = '例如: 8.5';
+                        unit = 'km/h';
+                        break;
+                }
+                
+                return `
+                    <div class="relative flex items-center">
+                        <input
+                            type="${inputType}"
+                            id="cardio-input-${field}"
+                            placeholder="${placeholder}"
+                            class="w-full p-3 pr-16 border border-gray-300 rounded-lg focus:ring-gray-400 focus:border-gray-400 text-base transition"
+                            min="0"
+                            step="${field === '時間' ? '1' : '0.1'}"
+                        />
+                        <span class="absolute right-4 text-gray-500 text-sm pointer-events-none">${unit}</span>
+                    </div>
+                `;
+            }).join('');
+            
+            return `
+                <section class="bg-white p-4 rounded-xl shadow-md mb-6 border border-gray-200">
+                    ${dropdownHtml}
+                    
+                    <div class="space-y-3 mb-4">
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            ${inputHtml}
+                        </div>
+                    </div>
+                    
+                    <!-- 紀錄按鈕使用有氧的顏色 -->
+                    <button
+                        onclick="logCardioSession()"
+                        class="w-full flex items-center justify-center px-4 py-3 text-white font-semibold rounded-xl shadow-lg hover:opacity-90 transition duration-150"
+                        style="background-color: ${cardioColor};"
+                    >
+                        ${getIcon('Plus', 20, 'mr-2')} 記錄本次訓練
+                    </button>
+                </section>
+            `;
+        };
+        
+        /** 渲染力量訓練的動態輸入表單 (保持不變) */
+        const renderStrengthInputForm = () => {
+            const actualKey = currentPlanKey; // '臀腿/核心' 或 '上肢日'
+            const currentExercises = strengthOptions[actualKey] || [];
+            
+            // 獲取當前力量訓練的顏色
+            const strengthColor = planColors[actualKey] || planColors['休息日'];
+
+            const fields = [
+                { 
+                    name: '重量', 
+                    key: 'Weight', 
+                    unit: weightUnit.toUpperCase() + (isWeightPerSide ? '/邊' : ''), 
+                    placeholder: weightUnit === 'kg' ? '例如: 60' : '例如: 132' 
+                },
+                { name: '次數', key: 'Reps', unit: '次', placeholder: '例如: 12' },
+                { name: '組數', key: 'Sets', unit: '組', placeholder: '例如: 3' },
+            ];
+            
+            // 下拉式選單 Focus ring 改為中性灰色
+            const dropdownHtml = `
+                <select 
+                    onchange="updateStrengthActionType(this.value)"
+                    class="w-full p-3 mb-4 border border-gray-300 rounded-lg bg-white shadow-sm focus:ring-gray-400 focus:border-gray-400 text-base font-semibold cursor-pointer"
+                >
+                    ${currentExercises.map(opt => `
+                        <option 
+                            value="${opt.key}" 
+                            ${opt.key === selectedStrengthType ? 'selected' : ''}
+                        >
+                            ${opt.name}
+                        </option>
+                    `).join('')}
+                </select>
+            `;
+
+            // 輸入框 Focus ring 改為中性灰色
+            const inputHtml = fields.map(field => {
+                const step = field.key === 'Weight' ? '0.1' : '1';
+                const inputId = `strength-input-${field.key}`;
+                
+                return `
+                    <div class="relative flex flex-col">
+                        <label class="text-sm font-medium text-gray-700 mb-1">${field.name}</label>
+                        <div class="flex items-center">
+                            <input
+                                type="number"
+                                id="${inputId}"
+                                placeholder="${field.placeholder}"
+                                class="w-full p-3 pr-16 border border-gray-300 rounded-lg focus:ring-gray-400 focus:border-gray-400 text-base transition"
+                                min="0"
+                                step="${step}"
+                            />
+                            <span class="absolute right-4 text-gray-500 text-sm pointer-events-none">${field.unit}</span>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            
+            return `
+                <section class="bg-white p-4 rounded-xl shadow-md mb-6 border border-gray-200">
+                    
+                    <!-- 重量單位切換 & 單邊重量切換 -->
+                    <div class="flex justify-between items-center mb-4">
+                        <div class="flex space-x-2">
+                            <!-- 單邊重量開關 -->
+                            <button 
+                                onclick="toggleWeightPerSide()"
+                                class="text-xs font-bold px-3 py-1 rounded-full border transition duration-150 
+                                    ${isWeightPerSide ? 'bg-indigo-500 text-white border-indigo-500' : 'bg-gray-200 text-gray-700 border-gray-300'}
+                            ">
+                                ${isWeightPerSide ? '單邊重量 ON' : '單邊重量 OFF'}
+                            </button>
+                            
+                            <!-- 重量單位切換 -->
+                            <button 
+                                onclick="toggleWeightUnit()"
+                                class="text-xs font-bold px-3 py-1 rounded-full border transition duration-150 
+                                    ${weightUnit === 'kg' 
+                                        ? 'text-white shadow-md' // 啟用狀態下使用 inline style
+                                        : 'bg-gray-200 text-gray-700 border-gray-300'
+                                    }
+                                "
+                                style="${weightUnit === 'kg' ? `background-color: ${accentColor}; border-color: ${accentColor};` : ''}"
+                            >
+                                切換單位: ${weightUnit.toUpperCase()}
+                            </button>
+                        </div>
+                    </div>
+                    
+                    ${dropdownHtml}
+                    
+                    <div class="space-y-3 mb-4">
+                        <div class="grid grid-cols-3 gap-3">
+                            ${inputHtml}
+                        </div>
+                    </div>
+                    
+                    <!-- 紀錄按鈕使用力量訓練的顏色 -->
+                    <button
+                        onclick="logStrengthSession()"
+                        class="w-full flex items-center justify-center px-6 py-3 text-white text-lg font-bold rounded-xl shadow-lg transition duration-150 hover:opacity-90"
+                        style="background-color: ${strengthColor};"
+                    >
+                        ${getIcon('Plus', 20, 'mr-2')} 記錄本次訓練
+                    </button>
+                </section>
+            `;
+        };
+
+        /** 渲染「訓練紀錄」頁面 */
+        const renderRecordPage = () => {
+            // 解析 YYYY-MM-DD 為 MM/DD
+            const [year, month, day] = selectedDate.split('-');
+            const formattedDate = `${month}/${day}`;
+            
+            const isCardioMode = currentPlanKey === '有氧';
+            const isStrengthMode = currentPlanKey === '臀腿/核心' || currentPlanKey === '上肢日';
+            const isRestMode = currentPlanKey === '休息日';
+
+            // 渲染已記錄的動作列表 (與輸入表單分離，並獨立顯示)
+            const loggedSessionsHtml = actions.length > 0 ? `
+                <section class="space-y-3 mt-4 border-t pt-4">
+                    ${actions.map(renderActionCard).join('')}
+                </section>
+            ` : '';
+
+
+            return `
+                <!-- 頂部日期與計畫 -->
+                <header class="mb-4 border-b pb-4"> 
+                    <div class="flex justify-between items-center mb-1"> 
+                        <!-- 標題 -->
+                        <h1 class="text-2xl font-extrabold text-gray-800">
+                            每日訓練紀錄
+                        </h1>
+                        <!-- 日期 - 顯示 MM/DD -->
+                        <p class="text-lg font-medium" style="color: ${accentColor};">
+                            ${formattedDate}
+                        </p>
+                    </div>
+                </header>
+                
+                <!-- 月曆區塊 -->
+                <div class="mb-2 mx-auto max-w-sm"> 
+                    ${renderCalendar()}
+                </div>
+
+                <!-- 訓練重點選擇按鈕 -->
+                <section class="mb-6">
+                    <!-- 訓練重點 -->
+                    <h2 class="text-xl font-bold text-gray-800 mb-3">訓練重點</h2>
+                    <div class="flex flex-wrap gap-2">
+                        ${planOptions.map(key => {
+                            let isActive = (key === '臀腿' && currentPlanKey === '臀腿/核心') || (key === '上肢' && currentPlanKey === '上肢日') || (key === currentPlanKey);
+                            const planKeyForColor = key === '臀腿' ? '臀腿/核心' : key === '上肢' ? '上肢日' : key;
+                            const color = planColors[planKeyForColor] || planColors['休息日']; // 休息日使用灰色
+                            
+                            // 應用顏色
+                            let styleAttr = '';
+                            let classes = 'px-4 py-2 text-sm font-semibold rounded-full transition duration-150 ';
+
+                            if (isActive) {
+                                // 訓練類型按鈕保持原色 (紅、藍、黃) 以區分訓練類別
+                                styleAttr = `style="background-color: ${color};"`;
+                                classes += 'text-white shadow-md active:opacity-90'; 
+                            } else {
+                                classes += 'bg-gray-100 text-gray-700 hover:bg-gray-200 hover:text-gray-800'; 
+                            }
+
+                            return `
+                                <button
+                                    onclick="setPlan('${key}')"
+                                    class="${classes}"
+                                    ${styleAttr}
+                                >
+                                    ${key}
+                                </button>
+                            `;
+                        }).join('')}
+                    </div>
+                </section>
+                
+                <!-- 動作輸入表單 -->
+                <div class="mb-6">
+                    <div class="flex items-center justify-between mb-4">
+                        <!-- 紀錄動作 -->
+                        <h2 class="text-xl font-bold text-gray-800">
+                            紀錄動作
+                        </h2>
+                        <div class="flex space-x-2">
+                            <!-- 編輯/管理動作按鈕 -->
+                            <button 
+                                onclick="toggleEditMode()"
+                                title="${isEditMode ? '退出編輯模式' : '進入編輯模式'}"
+                                class="p-2 rounded-full transition duration-150 ${isEditMode ? 'bg-red-500 text-white shadow-lg hover:bg-red-600' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}"
+                            >
+                                ${getIcon('Edit', 20)}
+                            </button>
+                        </div>
+                    </div>
+                    
+                    <!-- 顯示當前模式作為副標題 -->
+                    <p class="text-sm font-medium text-gray-500 mb-4">當前模式: ${planTypes[currentPlanKey].name}</p>
+
+                    <!-- 狀態訊息顯示 -->
+                    ${statusMessage ? `
+                        <div class="bg-green-100 border-l-4 border-green-500 text-green-700 p-3 rounded-lg mb-4 text-sm" role="alert">
+                            <p>${statusMessage}</p>
+                        </div>
+                    ` : ''}
+
+                    <!-- 動作輸入表單 (根據 currentPlanKey 決定) -->
+                    ${isCardioMode 
+                        ? renderCardioInputForm() 
+                        : isStrengthMode
+                            ? renderStrengthInputForm()
+                            : (
+                                isRestMode
+                                ? `<div class="bg-green-50 p-4 rounded-xl shadow-inner text-center">
+                                        <p class="text-green-700 font-semibold text-lg mb-2">享受休息日！</p>
+                                        <p class="text-gray-600 text-sm">充分休息是訓練中不可或缺的一部分。</p>
+                                    </div>`
+                                : `<p class="text-gray-500 text-center py-4 border border-dashed rounded-xl bg-gray-50">請選擇一個訓練重點以開啟輸入表單。</p>`
+                            )
+                    }
+
+                    <!-- 已記錄動作列表 (與輸入表單分離) -->
+                    <h2 class="text-xl font-bold text-gray-800 mt-6 mb-3 border-t pt-4">已記錄動作</h2>
+                    ${loggedSessionsHtml || 
+                        `<p class="text-gray-500 text-center py-4 border border-dashed rounded-xl bg-gray-50">此日期尚未有任何紀錄。</p>`}
+
+
+                </div>
+                
+                <!-- 底部「完成訓練」按鈕 (只在紀錄頁面顯示) -->
+                <button
+                    onclick="handleComplete()"
+                    class="w-full flex items-center justify-center px-6 py-3 text-white text-lg font-bold rounded-xl shadow-xl transition duration-200 hover:opacity-90 active:scale-[0.98] mb-4"
+                    style="background-color: ${accentColor};" 
+                >
+                    ${getIcon('CheckCircle', 20, 'mr-2')}
+                    完成訓練
+                </button>
+            `;
+        };
+
+        /** 渲染「運動總結」頁面 (保持不變) */
+        const renderSummaryPage = () => {
+            // Mock data for the summary page
+            const totalWorkouts = 12;
+            const totalHours = 8.5;
+            const avgWeight = 55;
+            const topExercise = "深蹲";
+            
+            return `
+                <header class="mb-6 border-b pb-4">
+                    <h1 class="text-2xl font-extrabold text-gray-800">運動總結與優化建議</h1>
+                </header>
+
+                <section class="mb-8">
+                    <h2 class="text-xl font-bold text-gray-700 mb-4">近期待辦事項 初始紀錄</h2>
+                    <div class="bg-yellow-50 p-4 rounded-xl shadow-inner border-l-4 border-yellow-500">
+                        <p class="font-semibold text-yellow-800 mb-2">💡 首次使用提示：</p>
+                        <ul class="list-disc list-inside text-sm text-gray-700 space-y-1">
+                            <li>請先在「訓練紀錄」頁面記錄至少 5 次訓練，以獲得更精準的數據。</li>
+                            <li>在「歷史紀錄」頁面查看您的進度。</li>
+                            <li>確認您的預設重量單位 ${weightUnit.toUpperCase()}/LB 是否正確，可在「訓練紀錄」頁面切換。</li>
+                        </ul>
+                    </div>
+                </section>
+
+                <section class="mb-8">
+                    <h2 class="text-xl font-bold text-gray-700 mb-4">初步數據分析 模擬</h2>
+                    <div class="grid grid-cols-2 gap-3">
+                        <!-- 卡片背景改為淡灰色 -->
+                        <div class="bg-gray-100 p-4 rounded-xl text-center shadow-sm">
+                            <p class="text-3xl font-bold text-red-600">${totalWorkouts}</p>
+                            <p class="text-sm text-gray-600">總訓練次數 月</p>
+                        </div>
+                        <div class="bg-gray-100 p-4 rounded-xl text-center shadow-sm">
+                            <p class="text-3xl font-bold text-blue-600">${totalHours.toFixed(1)}</p>
+                            <p class="text-sm text-gray-600">總訓練時數 小時</p>
+                        </div>
+                        <div class="bg-gray-100 p-4 rounded-xl text-center shadow-sm">
+                            <p class="text-3xl font-bold text-green-600">${avgWeight} ${weightUnit.toUpperCase()}</p>
+                            <p class="text-sm text-gray-600">平均訓練重量</p>
+                        </div>
+                        <div class="bg-gray-100 p-4 rounded-xl text-center shadow-sm">
+                            <p class="text-sm text-gray-600 pt-2">最常訓練項目</p>
+                            <p class="text-xl font-bold text-purple-600">${topExercise}</p>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="mb-20">
+                    <h2 class="text-xl font-bold text-gray-700 mb-4">可優化的項目</h2>
+                    <div class="space-y-3">
+                        <div class="bg-white p-4 rounded-xl border border-gray-200 shadow-md">
+                            <p class="font-semibold text-gray-800 flex items-center mb-1" style="color: ${accentColor};">
+                                <span class="mr-2">🔥</span> 提升訓練頻率
+                            </p>
+                            <p class="text-sm text-gray-600">本月平均每週訓練 3 次，建議增加至 4 次以最大化進步速度，特別是針對臀腿/核心訓練。</p>
+                        </div>
+                        <div class="bg-white p-4 rounded-xl border border-gray-200 shadow-md">
+                            <p class="font-semibold text-gray-800 flex items-center mb-1" style="color: ${accentColor};">
+                                <span class="mr-2">⚙️</span> 重量漸進超負荷
+                            </p>
+                            <p class="text-sm text-gray-600">觀察到硬舉動作連續 4 次訓練重量無變化。建議下一次嘗試增加 2.5 KG 以挑戰肌肉。</p>
+                        </div>
+                    </div>
+                </section>
+            `;
+        };
+        
+        /** 渲染「歷史紀錄」頁面 (已更新，僅保留身體數值) */
+        const renderHistoryPage = () => {
+            // 繪製簡單 SVG 折線圖的模擬函式
+            const renderSimpleMetricChart = (metricName, key, data) => {
+                if (data.length < 2) {
+                    // 如果數據點少於 2 個，不繪製圖表
+                    return `<div class="bg-gray-100 p-4 text-center rounded-xl text-gray-500 text-sm">至少需要 2 筆紀錄才能繪製 ${metricName} 趨勢圖。</div>`;
+                }
+
+                // 數據標準化
+                const values = data.map(d => parseFloat(d[key])).filter(v => !isNaN(v));
+                const minVal = Math.min(...values);
+                const maxVal = Math.max(...values);
+                const range = maxVal - minVal;
+                
+                const width = 300; // SVG 寬度
+                const height = 120; // SVG 高度
+                const padding = 10;
+                const innerWidth = width - 2 * padding;
+                const innerHeight = height - 2 * padding;
+                
+                // 點座標計算
+                const points = values.map((val, index) => {
+                    const x = padding + (index / (values.length - 1)) * innerWidth;
+                    // 標準化到 0-1，然後反轉 (Y軸向上)
+                    const normalizedY = (val - minVal) / (range === 0 ? 1 : range); 
+                    const y = height - padding - (normalizedY * innerHeight); 
+                    return `${x},${y}`;
+                }).join(' ');
+
+                // 標籤數據
+                const first = values[0].toFixed(1);
+                const last = values[values.length - 1].toFixed(1);
+                const diff = last - first;
+                const trend = diff > 0 ? '⬆️ 增加' : diff < 0 ? '⬇️ 減少' : '維持';
+                // 體重、體脂肪增加通常是紅色（較差），體脂率減少是綠色（較好）
+                const trendColor = (key === 'weight' || key === 'bodyFatKg')
+                    ? (diff > 0 ? 'text-red-600' : diff < 0 ? 'text-green-600' : 'text-gray-600')
+                    : (diff < 0 ? 'text-green-600' : diff > 0 ? 'text-red-600' : 'text-gray-600');
+                
+                const unitSuffix = (key === 'weight' || key === 'bodyFatKg' || key === 'muscleMass') ? 'kg' : (key === 'bodyFatPct' ? '%' : '');
+
+                return `
+                    <div class="p-4 bg-white rounded-xl shadow-md border border-gray-200">
+                        <h3 class="text-lg font-bold text-gray-800 mb-2">${metricName} 趨勢</h3>
+                        <div class="flex justify-between text-sm mb-3">
+                            <span class="text-gray-600">初始: ${first} ${unitSuffix}</span>
+                            <span class="font-bold ${trendColor}">變化: ${trend} (${Math.abs(diff).toFixed(1)}${unitSuffix})</span>
+                            <span class="text-gray-600">最新: ${last} ${unitSuffix}</span>
+                        </div>
+                        <svg width="100%" height="${height}" viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid meet">
+                            <!-- 軸線 -->
+                            <line x1="${padding}" y1="${height - padding}" x2="${width - padding}" y2="${height - padding}" stroke="#d1d5db" stroke-width="1"/>
+                            <line x1="${padding}" y1="${padding}" x2="${padding}" y2="${height - padding}" stroke="#d1d5db" stroke-width="1"/>
+                            
+                            <!-- 折線 -->
+                            <polyline fill="none" stroke="${planColors['臀腿/核心']}" stroke-width="2" points="${points}" stroke-linecap="round" stroke-linejoin="round" />
+                            
+                            <!-- 點 -->
+                            ${values.map((val, index) => {
+                                const x = padding + (index / (values.length - 1)) * innerWidth;
+                                const normalizedY = (val - minVal) / (range === 0 ? 1 : range); 
+                                const y = height - padding - (normalizedY * innerHeight); 
+                                return `<circle cx="${x}" cy="${y}" r="3" fill="${planColors['臀腿/核心']}" />`;
+                            }).join('')}
+                        </svg>
+                    </div>
+                `;
+            };
+            
+            // 身體數值應按日期排序 (從舊到新)
+            const sortedMetrics = bodyMetrics.slice().sort((a, b) => new Date(a.date) - new Date(b.date)); 
+
+            // 選擇兩個關鍵指標進行繪圖
+            const chartHtml = `
+                <div class="space-y-4">
+                    ${renderSimpleMetricChart('體重 (kg)', 'weight', sortedMetrics)}
+                    ${renderSimpleMetricChart('體脂率 (%)', 'bodyFatPct', sortedMetrics)}
+                    ${renderSimpleMetricChart('肌肉量 (kg)', 'muscleMass', sortedMetrics)}
+                </div>
+            `;
+            
+            // 身體數值歷史列表 (純顯示，無刪除按鈕)
+            const historyListHtml = bodyMetrics.map(log => `
+                <div class="bg-white p-4 rounded-xl shadow-sm border border-gray-200 mb-2 flex justify-between items-center">
+                    <div class="flex-1">
+                        <p class="font-bold text-gray-800 text-base">${log.date} (${getDayName(log.date)})</p>
+                        <p class="text-sm text-gray-600">
+                            <span class="text-indigo-600">體重: ${log.weight} kg</span>, 體脂率: ${log.bodyFatPct} %
+                        </p>
+                        <p class="text-xs text-gray-500">體脂肪: ${log.bodyFatKg} kg, 肌肉量: ${log.muscleMass} kg, BMR: ${log.bmr} kcal</p>
+                    </div>
+                </div>
+            `).join('');
+
+
+            return `
+                <header class="mb-6 border-b pb-4">
+                    <h1 class="text-2xl font-extrabold text-gray-800">身體數值歷史紀錄</h1>
+                    <p class="text-gray-500 text-sm">追蹤您的身體數值變化趨勢與詳細數據。</p>
+                </header>
+                
+                <section class="mb-8">
+                    <h2 class="text-xl font-bold text-gray-800 mb-4">數值趨勢圖</h2>
+                    ${bodyMetrics.length > 0 ? chartHtml : 
+                        `<p class="bg-gray-50 p-6 rounded-xl text-center border-2 border-dashed border-gray-300">請先在「身體數值」頁面新增紀錄以查看趨勢圖。</p>`
+                    }
+                </section>
+
+                <section class="mb-20">
+                    <h2 class="text-xl font-bold text-gray-800 mb-3 border-t pt-4">詳細紀錄列表 (${bodyMetrics.length} 筆)</h2>
+                    ${historyListHtml || 
+                        `<p class="text-gray-500 text-center py-4 border border-dashed rounded-xl bg-gray-50">尚未有身體數值紀錄。</p>`}
+                </section>
+            `;
+        };
+        
+        // 渲染「身體數值」頁面 (保持不變)
+        const renderBodyMetricsPage = () => {
+            const metricsFields = [
+                { id: 'metric-weight', name: '體重', unit: 'kg', step: '0.1' }, // 假設用戶的 (%) 意指 kg
+                { id: 'metric-bodyFatPct', name: '體脂率', unit: '%', step: '0.1' },
+                { id: 'metric-bodyFatKg', name: '體脂肪', unit: 'kg', step: '0.1' },
+                { id: 'metric-muscleMass', name: '肌肉量', unit: 'kg', step: '0.1' },
+                { id: 'metric-bmr', name: '基礎代謝率', unit: 'kcal', step: '1' },
+            ];
+            
+            // 找出最近的一筆紀錄日期作為預設，如果沒有則使用今天
+            const todayStr = formatDate(new Date());
+            const latestLogDate = bodyMetrics.length > 0 ? bodyMetrics[0].date : todayStr;
+
+            const inputFieldsHtml = metricsFields.map(field => `
+                <div class="relative flex flex-col">
+                    <label for="${field.id}" class="text-sm font-medium text-gray-700 mb-1">${field.name}</label>
+                    <div class="flex items-center">
+                        <input
+                            type="number"
+                            id="${field.id}"
+                            placeholder="輸入數值"
+                            class="w-full p-3 pr-16 border border-gray-300 rounded-lg focus:ring-gray-400 focus:border-gray-400 text-base transition"
+                            min="0"
+                            step="${field.step}"
+                        />
+                        <span class="absolute right-4 text-gray-500 text-sm pointer-events-none">${field.unit}</span>
+                    </div>
+                </div>
+            `).join('');
+            
+            // 歷史紀錄列表 (最近的在前面，包含刪除按鈕)
+            const historyListHtml = bodyMetrics.map(log => `
+                <div class="bg-white p-4 rounded-xl shadow-sm border border-gray-200 mb-2 flex justify-between items-center">
+                    <div class="flex-1">
+                        <p class="font-bold text-gray-800 text-base">${log.date} (${getDayName(log.date)})</p>
+                        <p class="text-sm text-gray-600">
+                            <span class="text-indigo-600">體重: ${log.weight} kg</span>, 體脂率: ${log.bodyFatPct} %
+                        </p>
+                        <p class="text-xs text-gray-500">體脂肪: ${log.bodyFatKg} kg, 肌肉量: ${log.muscleMass} kg, BMR: ${log.bmr} kcal</p>
+                    </div>
+                    <button onclick="deleteMetricLog(${log.timestamp})" class="text-red-500 hover:text-red-700 p-2 rounded-full transition">
+                        ${getIcon('Trash', 18)}
+                    </button>
+                </div>
+            `).join('');
+
+            return `
+                <header class="mb-6 border-b pb-4">
+                    <h1 class="text-2xl font-extrabold text-gray-800">身體數值紀錄</h1>
+                    <p class="text-gray-500 text-sm">定期追蹤您的身體組成變化，所有數據將用於「歷史紀錄」頁面繪圖。</p>
+                </header>
+                
+                ${statusMessage ? `
+                    <div class="bg-green-100 border-l-4 border-green-500 text-green-700 p-3 rounded-lg mb-4 text-sm" role="alert">
+                        <p>${statusMessage}</p>
+                    </div>
+                ` : ''}
+
+                <!-- 數值輸入區 -->
+                <section class="bg-gray-50 p-4 rounded-xl shadow-md mb-6 border border-gray-200">
+                    <h2 class="text-xl font-bold text-gray-800 mb-3">新增紀錄</h2>
+                    
+                    <!-- 日期選擇 -->
+                    <div class="mb-4">
+                        <label for="metric-date" class="text-sm font-medium text-gray-700 mb-1 block">紀錄日期</label>
+                        <input 
+                            type="date" 
+                            id="metric-date" 
+                            value="${latestLogDate}" 
+                            max="${todayStr}"
+                            class="w-full p-3 border border-gray-300 rounded-lg focus:ring-gray-400 focus:border-gray-400 text-base transition"
+                        />
+                    </div>
+
+                    <div class="space-y-3 mb-4">
+                        <div class="grid grid-cols-2 gap-3">
+                            ${inputFieldsHtml}
+                        </div>
+                    </div>
+                    
+                    <button
+                        onclick="logBodyMetrics()"
+                        class="w-full flex items-center justify-center px-4 py-3 text-white font-semibold rounded-xl shadow-lg hover:opacity-90 transition duration-150"
+                        style="background-color: ${planColors['臀腿/核心']};"
+                    >
+                        ${getIcon('Plus', 20, 'mr-2')} 儲存身體數值
+                    </button>
+                </section>
+                
+                <!-- 歷史紀錄列表 -->
+                <section class="mb-20">
+                    <h2 class="text-xl font-bold text-gray-800 mb-3 border-t pt-4">歷史數據 (${bodyMetrics.length} 筆)</h2>
+                    ${historyListHtml || 
+                        `<p class="text-gray-500 text-center py-4 border border-dashed rounded-xl bg-gray-50">尚未有身體數值紀錄。</p>`}
+                </section>
+            `;
+        };
+
+        // 渲染「排程計畫」頁面 (已被取代，但保留舊函式以防萬一)
+        const renderPlanPage = () => renderPlaceholderPage('排程計畫', '此頁面已更名為「歷史紀錄」，請使用下方導航列的新按鈕。');
+        
+        // 渲染「系統設定」頁面 (已被取代，但保留舊函式以防萬一)
+        const renderSettingsPage = () => renderPlaceholderPage('系統設定', '此頁面已更名為「身體數值」，請使用下方導航列的新按鈕。');
+
+        // 渲染佔位符
+        const renderPlaceholderPage = (title, message) => `
+            <header class="mb-6 border-b pb-4">
+                <h1 class="text-2xl font-extrabold text-gray-800">${title}</h1>
+            </header>
+            <div class="bg-gray-50 p-6 rounded-xl text-center border-2 border-dashed border-gray-300 mb-20">
+                <p class="text-xl font-semibold text-gray-600 mb-3">🛠️ 頁面建構中 🛠️</p>
+                <p class="text-gray-500">${message}</p>
+            </div>
+        `;
+
+
+        /** 渲染底部導航列 (已更新) */
+        const renderNavigation = () => {
+            return `
+                <footer class="fixed bottom-0 left-0 right-0 w-full bg-white border-t border-gray-200 shadow-2xl z-40 sm:left-1/2 sm:transform sm:-translate-x-1/2 sm:max-w-md">
+                    <div class="flex justify-around items-center h-16">
+                        ${navItems.map(item => {
+                            const isActive = item.key === currentPage;
+                            return `
+                                <!-- 選中項目的顏色使用深色 accentColor (提供高對比) -->
+                                <button
+                                    onclick="navigateTo('${item.key}')"
+                                    class="flex flex-col items-center justify-center p-1 transition duration-200 
+                                        ${isActive ? 'font-bold' : 'text-gray-500 hover:text-gray-700'}
+                                    "
+                                    style="${isActive ? `color: ${accentColor};` : ''}"
+                                >
+                                    ${getIcon(item.icon, 24, '')}
+                                    <span class="text-xs mt-1">${item.name}</span>
+                                </button>
+                            `;
+                        }).join('')}
+                    </div>
+                </footer>
+            `;
+        }
+
+
+        /** 渲染主介面 (已更新 switch 區塊) */
+        const render = () => {
+            let pageContent = '';
+
+            switch (currentPage) {
+                case '紀錄':
+                    pageContent = renderRecordPage();
+                    break;
+                case '總結':
+                    pageContent = renderSummaryPage();
+                    break;
+                case '歷史紀錄': // 新增頁面
+                    pageContent = renderHistoryPage();
+                    break;
+                case '身體數值': // 新增頁面
+                    pageContent = renderBodyMetricsPage();
+                    break;
+                default:
+                    pageContent = renderRecordPage();
+            }
+
+            app.innerHTML = `
+                <div class="max-w-md mx-auto bg-white rounded-xl shadow-2xl overflow-y-auto min-h-[90vh]">
+                    <!-- pb-20 是為了給底部導航列留出空間 -->
+                    <div class="p-4 sm:p-6 pb-20"> 
+                        ${pageContent}
+                    </div>
+                    ${renderNavigation()}
+                </div>
+            `;
+        };
+
+        // 初始化渲染和設定全域函式
+        window.onload = () => {
+            // 將核心邏輯函式暴露給全域環境，以便 HTML 中的 onclick 能夠呼叫
+            window.handleComplete = handleComplete;
+            window.selectDate = selectDate; 
+            window.setPlan = setPlan; 
+            window.toggleEditMode = toggleEditMode; 
+            window.removeAction = removeAction; 
+            window.changeMonth = changeMonth; 
+            window.navigateTo = navigateTo; 
+            
+            // 有氧相關
+            window.updateCardioActionType = updateCardioActionType; 
+            window.logCardioSession = logCardioSession; 
+            
+            // 力量訓練相關 
+            window.updateStrengthActionType = updateStrengthActionType;
+            window.toggleWeightUnit = toggleWeightUnit;
+            window.toggleWeightPerSide = toggleWeightPerSide; 
+            window.logStrengthSession = logStrengthSession;
+            
+            // 身體數值相關 (新增)
+            window.logBodyMetrics = logBodyMetrics;
+            window.deleteMetricLog = deleteMetricLog;
+
+            // 應用程式初始化時，先載入儲存在 localStorage 中的所有紀錄
+            updateActionsFromLogs(); 
+            bodyMetrics = loadBodyMetrics(); // 載入身體數值
+
+            render();
+        };
+    </script>
+</body>
+</html>
